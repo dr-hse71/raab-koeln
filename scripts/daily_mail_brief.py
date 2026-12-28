@@ -8,6 +8,7 @@ import os
 import datetime
 import html
 import re
+import time
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 
@@ -54,6 +55,7 @@ OUTPUT_DIR = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "output"))
 OUTPUT_FILE = os.path.join(OUTPUT_DIR, "daily_brief.html")
 REPORT_FILE = os.path.join(OUTPUT_DIR, "market_report.html")
 HOURS_BACK = 24
+CUTOFF_HOUR = 7  # Stichzeit (Europe/Berlin): Mails, die bis dahin eingegangen sind
 MODEL = "claude-sonnet-5-5"
 # Hauptquellen für den Marktbericht: Teilstring der Absenderadresse → Anzeigename.
 # Diese Mails gehen im Volltext in den Bericht, alle anderen nur als Kurzfassung.
@@ -210,9 +212,26 @@ def extract_links(msg):
     return unique[:10]
 
 
+def mail_window(now):
+    """Zeitfenster (Start, Ende) für den Brief: gestern 07:00 bis heute 07:00.
+    Bei einem Lauf vor 07:00 gelten die letzten 24 h bis jetzt."""
+    end = now.replace(hour=CUTOFF_HOUR, minute=0, second=0, microsecond=0)
+    if now < end:
+        end = now
+    return end - datetime.timedelta(hours=HOURS_BACK), end
+
+
+def received_at(mail, mid):
+    """Eingangszeit im Postfach (IMAP INTERNALDATE) oder None."""
+    _, data = mail.fetch(mid, "(INTERNALDATE)")
+    parsed = imaplib.Internaldate2tuple(data[0]) if data and data[0] else None
+    if parsed is None:
+        return None
+    return datetime.datetime.fromtimestamp(time.mktime(parsed), TZ)
+
+
 def fetch_recent_emails():
-    now = datetime.datetime.now(TZ)
-    cutoff = now - datetime.timedelta(hours=HOURS_BACK)
+    cutoff, window_end = mail_window(datetime.datetime.now(TZ))
 
     print(f"Verbinde mit {IMAP_HOST} als {IMAP_USER}...")
     mail = imaplib.IMAP4(IMAP_HOST, IMAP_PORT)
@@ -221,13 +240,19 @@ def fetch_recent_emails():
     mail.select("INBOX")
 
     # IMAP SINCE filtert nur datumsgenau. Wir setzen einen Tag früher an und
-    # filtern unten stundengenau gegen cutoff nach.
+    # filtern unten genau nach Eingangszeit nach.
     since = (cutoff - datetime.timedelta(days=1)).strftime("%d-%b-%Y")
     _, data = mail.search(None, f'(SINCE "{since}")')
     mail_ids = data[0].split()
 
     emails = []
     for mid in mail_ids:
+        # Es zählt der Eingang im Postfach, nicht das Absendedatum der Mail
+        # (Mails ohne lesbare Eingangszeit behalten wir).
+        received = received_at(mail, mid)
+        if received is not None and not cutoff <= received < window_end:
+            continue
+
         _, msg_data = mail.fetch(mid, "(RFC822)")
         raw = msg_data[0][1]
         msg = email.message_from_bytes(raw)
@@ -239,10 +264,6 @@ def fetch_recent_emails():
                 msg_dt = msg_dt.replace(tzinfo=TZ)
         except Exception:
             msg_dt = None
-
-        # Stundengenaue 24h-Grenze (Mails ohne lesbares Datum behalten wir).
-        if msg_dt is not None and msg_dt < cutoff:
-            continue
 
         subject = decode_str(msg.get("Subject", "(kein Betreff)"))
         sender = decode_str(msg.get("From", ""))
@@ -265,7 +286,7 @@ def fetch_recent_emails():
 
     # Chronologisch (älteste zuerst), robust gegen fehlende Datumsangaben.
     emails.sort(key=lambda e: e["sort_dt"] or cutoff)
-    print(f"{len(emails)} Mails der letzten {HOURS_BACK}h gefunden.")
+    print(f"{len(emails)} Mails von {cutoff:%d.%m. %H:%M} bis {window_end:%d.%m. %H:%M} gefunden.")
     return emails
 
 
@@ -355,13 +376,13 @@ STYLE = """
       padding-bottom: 16px;
     }
     header h1 {
-      font-size: 1.6rem;
+      font-size: 1.85rem;
       font-weight: 600;
       color: #2c2c2c;
       letter-spacing: 0.01em;
     }
     header p {
-      font-size: 0.85rem;
+      font-size: 0.95rem;
       color: #7a7060;
       margin-top: 4px;
     }
@@ -380,12 +401,12 @@ STYLE = """
     .mail-subject {
       display: block;
       font-weight: 600;
-      font-size: 1rem;
+      font-size: 1.15rem;
       color: #2c2c2c;
     }
     .mail-meta {
       display: block;
-      font-size: 0.78rem;
+      font-size: 0.88rem;
       color: #7a7060;
       margin-top: 4px;
     }
@@ -397,7 +418,7 @@ STYLE = """
       margin-bottom: 12px;
     }
     li {
-      font-size: 0.92rem;
+      font-size: 1.06rem;
       line-height: 1.6;
       color: #3a3a3a;
       margin-bottom: 4px;
@@ -408,7 +429,7 @@ STYLE = """
       border-top: 1px solid #e8e3da;
     }
     .links strong {
-      font-size: 0.82rem;
+      font-size: 0.9rem;
       color: #7a7060;
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -417,7 +438,7 @@ STYLE = """
       margin-top: 6px;
     }
     .links li {
-      font-size: 0.85rem;
+      font-size: 0.95rem;
     }
     .links a {
       color: #6b8a6b;
@@ -428,12 +449,12 @@ STYLE = """
     }
     footer {
       margin-top: 40px;
-      font-size: 0.78rem;
+      font-size: 0.88rem;
       color: #9a9080;
       text-align: center;
     }
     .quelle {
-      font-size: 0.78rem;
+      font-size: 0.88rem;
       color: #9a9080;
       white-space: nowrap;
     }
