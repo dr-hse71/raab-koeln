@@ -54,7 +54,7 @@ jobs:
           username: newsletter@raab.koeln
           password: ${{ secrets.NETCOLOGNE_PASSWORD }}
           subject: "Marktbericht – ${{ env.DATE }}"
-          to: daniel@raab.koeln
+          to: ai@raab.koeln
           from: newsletter@raab.koeln
           html_body: file://output/market_report.html
 
@@ -67,6 +67,6 @@ jobs:
           username: newsletter@raab.koeln
           password: ${{ secrets.NETCOLOGNE_PASSWORD }}
           subject: "Daily Mail Brief – ${{ env.DATE }}"
-          to: daniel@raab.koeln
+          to: ai@raab.koeln
           from: newsletter@raab.koeln
           html_body: file://output/daily_brief.html
